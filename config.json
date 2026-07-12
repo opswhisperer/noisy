@@ -3,6 +3,76 @@
     "min_sleep": 0,
     "max_sleep": 2,
     "timeout": false,
+    "protocols": {
+        "enabled": true,
+        "min_sleep": 1,
+        "max_sleep": 5,
+        "dns": {
+            "enabled": true,
+            "hosts": [
+                "google.com",
+                "github.com",
+                "cloudflare.com",
+                "amazon.com",
+                "microsoft.com",
+                "wikipedia.org",
+                "reddit.com",
+                "stackoverflow.com"
+            ],
+            "servers": [
+                "8.8.8.8",
+                "1.1.1.1",
+                "9.9.9.9"
+            ]
+        },
+        "icmp": {
+            "enabled": true,
+            "hosts": [
+                "8.8.8.8",
+                "1.1.1.1",
+                "google.com"
+            ]
+        },
+        "ftp": {
+            "enabled": true,
+            "servers": [
+                "ftp.debian.org",
+                "speedtest.tele2.net"
+            ]
+        },
+        "smtp": {
+            "enabled": true,
+            "hosts": [
+                "gmail-smtp-in.l.google.com",
+                "outlook-com.olc.protection.outlook.com"
+            ],
+            "port": 25
+        },
+        "ssh": {
+            "enabled": true,
+            "hosts": [
+                "github.com",
+                "gitlab.com"
+            ],
+            "port": 22
+        },
+        "ntp": {
+            "enabled": true,
+            "servers": [
+                "pool.ntp.org",
+                "time.google.com"
+            ]
+        },
+        "tcp": {
+            "enabled": true,
+            "targets": [
+                {"host": "google.com", "port": 443},
+                {"host": "github.com", "port": 443},
+                {"host": "cloudflare.com", "port": 80},
+                {"host": "example.com", "port": 80}
+            ]
+        }
+    },
     "root_urls": [
         "https://www.reddit.com",
         "https://www.yahoo.com",

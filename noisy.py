@@ -1,18 +1,23 @@
 import argparse
 import datetime
+import ftplib
 import json
 import logging
 import random
 import re
+import socket
+import struct
+import subprocess
 import sys
+import threading
 import time
 
 import requests
 from urllib3.exceptions import LocationParseError
 
-try:                 # Python 2
+try:                 # Python 3
     from urllib.parse import urljoin, urlparse
-except ImportError:  # Python 3
+except ImportError:  # Python 2
     from urlparse import urljoin, urlparse
 
 try:                 # Python 2
@@ -20,6 +25,207 @@ try:                 # Python 2
     sys.setdefaultencoding('latin-1')
 except NameError:    # Python 3
     pass
+
+
+class ProtocolGenerator(object):
+    """
+    Generates assorted network protocol traffic alongside HTTP crawling.
+    Useful for NDR (Network Detection and Response) analysis and testing.
+    """
+
+    class ProtocolTimedOut(Exception):
+        pass
+
+    def __init__(self, config, start_time):
+        self._config = config.get('protocols', {})
+        self._start_time = start_time
+        self._timeout = config.get('timeout', False)
+        self._handlers = []
+        self._register_handlers()
+
+    def _register_handlers(self):
+        handler_map = (
+            ('dns', self._dns_lookup),
+            ('icmp', self._icmp_ping),
+            ('ftp', self._ftp_session),
+            ('smtp', self._smtp_session),
+            ('ssh', self._ssh_banner),
+            ('ntp', self._ntp_request),
+            ('tcp', self._tcp_connect),
+        )
+
+        for name, handler in handler_map:
+            protocol_config = self._config.get(name, {})
+            if protocol_config.get('enabled', False):
+                self._handlers.append((name, handler))
+
+    def _is_timeout_reached(self):
+        if self._timeout is False:
+            return False
+        end_time = self._start_time + datetime.timedelta(seconds=self._timeout)
+        return datetime.datetime.now() >= end_time
+
+    def _sleep(self):
+        min_sleep = self._config.get('min_sleep', 1)
+        max_sleep = self._config.get('max_sleep', 5)
+        time.sleep(random.randrange(min_sleep, max_sleep + 1))
+
+    @staticmethod
+    def _encode_dns_name(hostname):
+        encoded = b''
+        for label in hostname.split('.'):
+            encoded += struct.pack('B', len(label)) + label.encode('ascii')
+        return encoded + b'\x00'
+
+    def _dns_lookup(self):
+        protocol_config = self._config.get('dns', {})
+        hosts = protocol_config.get('hosts', [])
+        servers = protocol_config.get('servers', ['8.8.8.8', '1.1.1.1'])
+        if not hosts:
+            return
+
+        hostname = random.choice(hosts)
+        dns_server = random.choice(servers)
+        transaction_id = random.randint(0, 65535)
+        packet = struct.pack('>HHHHHH', transaction_id, 0x0100, 1, 0, 0, 0)
+        packet += self._encode_dns_name(hostname)
+        packet += struct.pack('>HH', 1, 1)
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.settimeout(5)
+            logging.info("DNS query for {} via {}".format(hostname, dns_server))
+            sock.sendto(packet, (dns_server, 53))
+            sock.recv(512)
+        finally:
+            sock.close()
+
+    def _icmp_ping(self):
+        protocol_config = self._config.get('icmp', {})
+        hosts = protocol_config.get('hosts', [])
+        if not hosts:
+            return
+
+        host = random.choice(hosts)
+        logging.info("ICMP ping to {}".format(host))
+        command = ['ping', '-c', '1', '-W', '5', host]
+        subprocess.call(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def _ftp_session(self):
+        protocol_config = self._config.get('ftp', {})
+        servers = protocol_config.get('servers', [])
+        if not servers:
+            return
+
+        server = random.choice(servers)
+        logging.info("FTP session to {}".format(server))
+        ftp = ftplib.FTP(timeout=5)
+        try:
+            ftp.connect(server, 21)
+            ftp.login()
+            ftp.retrlines('LIST')
+        finally:
+            try:
+                ftp.quit()
+            except Exception:
+                ftp.close()
+
+    def _smtp_session(self):
+        protocol_config = self._config.get('smtp', {})
+        hosts = protocol_config.get('hosts', [])
+        if not hosts:
+            return
+
+        host = random.choice(hosts)
+        port = protocol_config.get('port', 25)
+        logging.info("SMTP session to {}:{}".format(host, port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((host, port))
+            sock.recv(1024)
+            sock.sendall(b'EHLO noisy.local\r\n')
+            sock.recv(1024)
+        finally:
+            sock.close()
+
+    def _ssh_banner(self):
+        protocol_config = self._config.get('ssh', {})
+        hosts = protocol_config.get('hosts', [])
+        if not hosts:
+            return
+
+        host = random.choice(hosts)
+        port = protocol_config.get('port', 22)
+        logging.info("SSH banner grab from {}:{}".format(host, port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((host, port))
+            sock.recv(1024)
+        finally:
+            sock.close()
+
+    def _ntp_request(self):
+        protocol_config = self._config.get('ntp', {})
+        servers = protocol_config.get('servers', [])
+        if not servers:
+            return
+
+        server = random.choice(servers)
+        logging.info("NTP request to {}".format(server))
+        packet = b'\x1b' + 47 * b'\x00'
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.settimeout(5)
+            sock.sendto(packet, (server, 123))
+            sock.recv(48)
+        finally:
+            sock.close()
+
+    def _tcp_connect(self):
+        protocol_config = self._config.get('tcp', {})
+        targets = protocol_config.get('targets', [])
+        if not targets:
+            return
+
+        target = random.choice(targets)
+        host = target['host']
+        port = target['port']
+        logging.info("TCP connect to {}:{}".format(host, port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((host, port))
+            if target.get('send'):
+                sock.sendall(target['send'].encode('ascii'))
+            if target.get('recv', True):
+                sock.recv(1024)
+        finally:
+            sock.close()
+
+    def run(self):
+        if not self._config.get('enabled', False) or not self._handlers:
+            logging.debug("Protocol generator disabled or no handlers enabled")
+            return
+
+        logging.info("Starting protocol traffic generator")
+        while True:
+            if self._is_timeout_reached():
+                logging.info("Protocol generator timeout reached, exiting")
+                return
+
+            name, handler = random.choice(self._handlers)
+            try:
+                handler()
+            except Exception as exc:
+                logging.debug("Protocol {} failed: {}".format(name, exc))
+
+            self._sleep()
 
 
 class Crawler(object):
@@ -256,6 +462,10 @@ def main():
     parser.add_argument('--config', metavar='-c', required=True, type=str, help='config file')
     parser.add_argument('--timeout', metavar='-t', required=False, type=int,
                         help='for how long the crawler should be running, in seconds', default=False)
+    parser.add_argument('--protocols-only', action='store_true',
+                        help='only generate protocol traffic, skip HTTP crawling')
+    parser.add_argument('--no-protocols', action='store_true',
+                        help='disable protocol traffic generation')
     args = parser.parse_args()
 
     level = getattr(logging, args.log.upper())
@@ -267,7 +477,20 @@ def main():
     if args.timeout:
         crawler.set_option('timeout', args.timeout)
 
-    crawler.crawl()
+    start_time = datetime.datetime.now()
+    protocol_thread = None
+
+    if not args.no_protocols:
+        protocol_generator = ProtocolGenerator(crawler._config, start_time)
+        protocol_thread = threading.Thread(target=protocol_generator.run)
+        protocol_thread.daemon = True
+        protocol_thread.start()
+
+    if not args.protocols_only:
+        crawler.crawl()
+    elif protocol_thread:
+        while protocol_thread.is_alive():
+            protocol_thread.join(1)
 
 
 if __name__ == '__main__':
