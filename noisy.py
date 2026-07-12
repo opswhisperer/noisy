@@ -43,6 +43,116 @@ class ProtocolGenerator(object):
         self._handlers = []
         self._register_handlers()
 
+    @staticmethod
+    def _build_smb2_negotiate_packet():
+        dialects = [0x0202, 0x0210, 0x0300, 0x0302, 0x0311]
+        client_guid = struct.pack('>IIII', random.randint(0, 0xffffffff),
+                                  random.randint(0, 0xffffffff),
+                                  random.randint(0, 0xffffffff),
+                                  random.randint(0, 0xffffffff))
+
+        header = b'\xfeSMB'
+        header += struct.pack('<H', 64)
+        header += struct.pack('<H', 0)
+        header += struct.pack('<I', 0)
+        header += struct.pack('<H', 0)
+        header += struct.pack('<H', 1)
+        header += struct.pack('<I', 0)
+        header += struct.pack('<I', 0)
+        header += struct.pack('<Q', 0)
+        header += struct.pack('<I', 0)
+        header += struct.pack('<I', 0)
+        header += struct.pack('<Q', 0)
+        header += 16 * b'\x00'
+
+        body = struct.pack('<H', 36)
+        body += struct.pack('<H', len(dialects))
+        body += struct.pack('<H', 1)
+        body += struct.pack('<H', 0)
+        body += struct.pack('<I', 0)
+        body += client_guid
+        body += struct.pack('<I', 0)
+        body += struct.pack('<H', 0)
+        body += struct.pack('<H', 0)
+        for dialect in dialects:
+            body += struct.pack('<H', dialect)
+
+        payload = header + body
+        nbss = b'\x00' + struct.pack('>I', len(payload))[1:]
+        return nbss + payload
+
+    @staticmethod
+    def _build_smb1_negotiate_packet():
+        dialects = [
+            b'PC NETWORK PROGRAM 1.0\x00',
+            b'LANMAN1.0\x00',
+            b'Windows for Workgroups 3.1a\x00',
+            b'NT LM 0.12\x00',
+            b'SMB 2.002\x00',
+            b'SMB 2.???\x00',
+        ]
+        dialect_string = b''.join(
+            struct.pack('B', len(dialect) - 1) + dialect for dialect in dialects
+        )
+
+        smb_header = b'\xffSMB'
+        smb_header += struct.pack('B', 0x72)
+        smb_header += struct.pack('<I', 0)
+        smb_header += struct.pack('B', 0)
+        smb_header += struct.pack('B', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<I', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 1)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<I', 0)
+        smb_header += struct.pack('<H', len(dialects))
+        smb_header += struct.pack('B', 0)
+        smb_header += struct.pack('<H', 0)
+        smb_header += struct.pack('<H', 0x04b0)
+        smb_header += struct.pack('<I', 0)
+
+        payload = smb_header + dialect_string
+        nbss = b'\x00' + struct.pack('>I', len(payload))[1:]
+        return nbss + payload
+
+    def _smb_negotiate(self):
+        protocol_config = self._config.get('smb', {})
+        hosts = protocol_config.get('hosts', [])
+        if not hosts:
+            return
+
+        host = random.choice(hosts)
+        port = protocol_config.get('port', 445)
+        dialect = protocol_config.get('dialect', 'smb2')
+        logging.info("SMB negotiate to {}:{} ({})".format(host, port, dialect))
+
+        if dialect == 'smb1':
+            packet = self._build_smb1_negotiate_packet()
+        elif dialect == 'both':
+            packet = random.choice([
+                self._build_smb1_negotiate_packet(),
+                self._build_smb2_negotiate_packet(),
+            ])
+        else:
+            packet = self._build_smb2_negotiate_packet()
+
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(5)
+            sock.connect((host, port))
+            sock.sendall(packet)
+            sock.recv(4096)
+        finally:
+            sock.close()
+
     def _register_handlers(self):
         handler_map = (
             ('dns', self._dns_lookup),
@@ -51,6 +161,7 @@ class ProtocolGenerator(object):
             ('smtp', self._smtp_session),
             ('ssh', self._ssh_banner),
             ('ntp', self._ntp_request),
+            ('smb', self._smb_negotiate),
             ('tcp', self._tcp_connect),
         )
 

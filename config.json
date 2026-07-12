@@ -63,6 +63,16 @@
                 "time.google.com"
             ]
         },
+        "smb": {
+            "enabled": true,
+            "hosts": [
+                "10.0.0.10",
+                "192.168.1.10",
+                "172.16.0.10"
+            ],
+            "port": 445,
+            "dialect": "both"
+        },
         "tcp": {
             "enabled": true,
             "targets": [
